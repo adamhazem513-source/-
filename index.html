@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pro Online Chess</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            background-color: #161618;
+            color: #ffffff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+        .status-banner {
+            width: 100%;
+            max-width: 390px;
+            background: #2b2d31;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            margin-bottom: 4px;
+            color: #b5bac1;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .status-banner.check-alert {
+            background: #da373c;
+            color: #ffffff;
+            font-weight: bold;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.75; } }
+
+        .player-bar {
+            width: 100%;
+            max-width: 390px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #232428;
+            padding: 8px 12px;
+            border-radius: 10px;
+            margin: 3px 0;
+        }
+        .player-info { display: flex; align-items: center; gap: 10px; }
+        .avatar {
+            width: 36px; height: 36px; border-radius: 50%;
+            background: linear-gradient(135deg, #5865f2, #3ba55c);
+            display: flex; align-items: center; justify-content: center;
+            font-weight: bold; font-size: 17px;
+        }
+        .name { font-weight: bold; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+        .badge { background: #5865f2; padding: 2px 6px; border-radius: 4px; font-size: 10px; }
+        .rating { font-size: 11px; color: #949ba4; }
+        .timer {
+            background: #111214;
+            padding: 5px 11px;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 17px;
+            font-weight: bold;
+            color: #949ba4;
+        }
+        .timer.active { background: #3ba55c; color: #ffffff; }
+
+        #board-container {
+            position: relative;
+            width: 90vw;
+            max-width: 365px;
+            aspect-ratio: 1 / 1;
+            margin: 4px 0;
+            border: 5px solid #2b2d31;
+            border-radius: 8px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.5);
+        }
+        #board {
+            width: 100%;
+            height: 100%;
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            direction: ltr;
+        }
+        .square {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .light { background-color: #f0d9b5; }
+        .dark { background-color: #b58863; }
+        .selected { background-color: rgba(130, 151, 105, 0.85) !important; }
+        .last-move { background-color: rgba(205, 210, 106, 0.7) !important; }
+        .king-in-check { background: radial-gradient(circle, #ff2a2a 20%, #b30000 90%) !important; }
+
+        .hint-dot::after {
+            content: '';
+            width: 28%;
+            height: 28%;
+            background: rgba(0, 0, 0, 0.25);
+            border-radius: 50%;
+            position: absolute;
+        }
+        .hint-capture::after {
+            content: '';
+            width: 82%;
+            height: 82%;
+            border: 4px solid rgba(0, 0, 0, 0.28);
+            border-radius: 50%;
+            position: absolute;
+        }
+
+        .piece-svg {
+            width: 86%;
+            height: 86%;
+            pointer-events: none;
+            filter: drop-shadow(0 2px 2px rgba(0,0,0,0.35));
+        }
+        .coord-rank {
+            position: absolute; top: 2px; left: 3px;
+            font-size: 9px; font-weight: bold; opacity: 0.75; pointer-events: none;
+        }
+        .coord-file {
+            position: absolute; bottom: 1px; right: 3px;
+            font-size: 9px; font-weight: bold; opacity: 0.75; pointer-events: none;
+        }
+        .light .coord-rank, .light .coord-file { color: #b58863; }
+        .dark .coord-rank, .dark .coord-file { color: #f0d9b5; }
+
+        .moves-box {
+            width: 100%;
+            max-width: 390px;
+            background: #1e1f22;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #b5bac1;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+        .controls {
+            width: 100%;
+            max-width: 390px;
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            margin-top: auto;
+            padding-bottom: 4px;
+        }
+        .btn {
+            flex: 1;
+            background: #2b2d31;
+            color: white;
+            border: none;
+            padding: 9px 6px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-danger { background: #da373c; }
+    </style>
+</head>
+<body>
+
+    <div id="status-banner" class="status-banner">
+        <span id="connection-status">🟡 جاري الاتصال بالسيرفر...</span>
+        <span id="role-badge">تحديد اللون...</span>
+    </div>
+
+    <div class="player-bar">
+        <div class="player-info">
+            <div class="avatar">♞</div>
+            <div>
+                <div id="top-name" class="name">في انتظار الخصم...</div>
+                <div class="rating">1500</div>
+            </div>
+        </div>
+        <div id="top-timer" class="timer">10:00</div>
+    </div>
+
+    <div id="board-container">
+        <div id="board"></div>
+    </div>
+
+    <div class="player-bar">
+        <div class="player-info">
+            <div class="avatar">♔</div>
+            <div>
+                <div id="bottom-name" class="name">أنت <span class="badge">YOU</span></div>
+                <div class="rating">1452</div>
+            </div>
+        </div>
+        <div id="bottom-timer" class="timer active">10:00</div>
+    </div>
+
+    <div id="moves-list" class="moves-box">في انتظار اتصال اللاعبين...</div>
+
+    <div class="controls">
+        <button class="btn" onclick="flipView()">🔄 قلب الرقعة</button>
+        <button class="btn" onclick="sendReset()">♻️ جولة جديدة</button>
+        <button class="btn btn-danger" onclick="sendResign()">🏳️ استسلام</button>
+    </div>
+    <script>
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            if (type === 'move') {
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(160, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(45, audioCtx.currentTime + 0.08);
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.08);
+            } else if (type === 'capture') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(220, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(55, audioCtx.currentTime + 0.14);
+                gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.14);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.14);
+            } else if (type === 'check') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+                osc.frequency.setValueAtTime(580, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.25);
+            }
+        }
+
+        const PIECE_SVGS = {
+            'P': `<svg class="piece-svg" viewBox="0 0 45 45"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#fff" stroke="#000" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+            'p': `<svg class="piece-svg" viewBox="0 0 45 45"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#1e1e1e" stroke="#000" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+            'R': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#fff" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5" stroke-linecap="butt"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none" stroke-linejoin="miter"/></g></svg>`,
+            'r': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#1e1e1e" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12.5 32l1.5-2.5h17l1.5 2.5h-20zM12 36v-4h21v4H12z" stroke-linecap="butt"/><path d="M14 29.5v-13h17v13H14z" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M14 16.5L11 14h23l-3 2.5H14zM11 14V9h4v2h5V9h5v2h5V9h4v5H11z" stroke-linecap="butt"/><path d="M12 35.5h21M13 31.5h19M14 29.5h17M14 16.5h17M11 14h23" fill="none" stroke="#fff" stroke-width="1" stroke-linejoin="miter"/></g></svg>`,
+            'N': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="#fff"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="#fff"/><circle cx="15" cy="15.5" r="1" fill="#000"/></g></svg>`,
+            'n': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="#1e1e1e"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="#1e1e1e"/><circle cx="15" cy="15.5" r="1.2" fill="#fff" stroke="none"/><path d="M9.5 25.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0z" fill="#fff" stroke="none"/></g></svg>`,
+            'B': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g fill="#fff" stroke-linecap="butt"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke-linejoin="miter"/></g></svg>`,
+            'b': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g fill="#1e1e1e" stroke-linecap="butt"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke="#fff" stroke-linejoin="miter"/></g></svg>`,
+            'Q': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#fff" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="14" cy="9" r="2"/><circle cx="22.5" cy="8" r="2"/><circle cx="31" cy="9" r="2"/><circle cx="39" cy="12" r="2"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z" stroke-linecap="butt"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>`,
+            'q': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="#1e1e1e" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g stroke="none"><circle cx="6" cy="12" r="2.2"/><circle cx="14" cy="9" r="2.2"/><circle cx="22.5" cy="8" r="2.2"/><circle cx="31" cy="9" r="2.2"/><circle cx="39" cy="12" r="2.2"/></g><path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z" stroke-linecap="butt"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="#fff" stroke-width="1.2"/></g></svg>`,
+            'K': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#fff" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#fff"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0"/></g></svg>`,
+            'k': `<svg class="piece-svg" viewBox="0 0 45 45"><g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#1e1e1e" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#1e1e1e"/><path d="M20 8h5" stroke-linejoin="miter"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" stroke="#fff" stroke-width="1.2"/></g></svg>`
+        };
+        const socket = io();
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomId = urlParams.get('channel_id') || urlParams.get('room') || 'default-chess-room';
+
+        const initialSetup = [
+            ['r','n','b','q','k','b','n','r'],
+            ['p','p','p','p','p','p','p','p'],
+            ['','','','','','','',''],
+            ['','','','','','','',''],
+            ['','','','','','','',''],
+            ['','','','','','','',''],
+            ['P','P','P','P','P','P','P','P'],
+            ['R','N','B','Q','K','B','N','R']
+        ];
+
+        let boardState = JSON.parse(JSON.stringify(initialSetup));
+        let selected = null;
+        let validMoves = [];
+        let lastMove = null;
+        let turn = 'w';
+        let myRole = 'w';
+        let flipped = false;
+        let gameOver = false;
+        let timers = { w: 600, b: 600 };
+        let movesHistory = [];
+
+        const isWhite = p => p && p === p.toUpperCase();
+        const isBlack = p => p && p === p.toLowerCase();
+        const inBounds = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
+        function getRawMoves(r, c, state) {
+            const p = state[r][c];
+            if (!p) return [];
+            const moves = [];
+            const white = isWhite(p);
+            const type = p.toLowerCase();
+
+            const addIfValid = (nr, nc) => {
+                if (!inBounds(nr, nc)) return false;
+                const target = state[nr][nc];
+                if (!target) { moves.push({ r: nr, c: nc }); return true; }
+                if (white ? isBlack(target) : isWhite(target)) {
+                    moves.push({ r: nr, c: nc, capture: true });
+                }
+                return false;
+            };
+
+            if (type === 'p') {
+                const dir = white ? -1 : 1;
+                const startRow = white ? 6 : 1;
+                if (inBounds(r + dir, c) && !state[r + dir][c]) {
+                    moves.push({ r: r + dir, c });
+                    if (r === startRow && !state[r + 2 * dir][c]) {
+                        moves.push({ r: r + 2 * dir, c });
+                    }
+                }
+                for (let dc of [-1, 1]) {
+                    if (inBounds(r + dir, c + dc)) {
+                        const target = state[r + dir][c + dc];
+                        if (target && (white ? isBlack(target) : isWhite(target))) {
+                            moves.push({ r: r + dir, c: c + dc, capture: true });
+                        }
+                    }
+                }
+            } else if (type === 'n') {
+                [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]
+                    .forEach(([dr, dc]) => addIfValid(r + dr, c + dc));
+            } else if (type === 'k') {
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        if (dr !== 0 || dc !== 0) addIfValid(r + dr, c + dc);
+                    }
+                }
+            } else {
+                const dirs = [];
+                if (type === 'r' || type === 'q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+                if (type === 'b' || type === 'q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+                dirs.forEach(([dr, dc]) => {
+                    let nr = r + dr, nc = c + dc;
+                    while (addIfValid(nr, nc)) { nr += dr; nc += dc; }
+                });
+            }
+            return moves;
+        }
+
+        function isKingInCheck(color, state) {
+            const kingChar = color === 'w' ? 'K' : 'k';
+            let kingPos = null;
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    if (state[r][c] === kingChar) { kingPos = { r, c }; break; }
+                }
+            }
+            if (!kingPos) return true;
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const p = state[r][c];
+                    if (p && (color === 'w' ? isBlack(p) : isWhite(p))) {
+                        if (p.toLowerCase() === 'p') {
+                            const dir = isWhite(p) ? -1 : 1;
+                            if (r + dir === kingPos.r && Math.abs(c - kingPos.c) === 1) return true;
+                        } else {
+                            const attacks = getRawMoves(r, c, state);
+                            if (attacks.some(m => m.r === kingPos.r && m.c === kingPos.c)) return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        function getLegalMoves(r, c, state) {
+            const p = state[r][c];
+            if (!p) return [];
+            const color = isWhite(p) ? 'w' : 'b';
+            const rawMoves = getRawMoves(r, c, state);
+
+            return rawMoves.filter(m => {
+                const simState = state.map(row => [...row]);
+                simState[m.r][m.c] = simState[r][c];
+                simState[r][c] = '';
+                return !isKingInCheck(color, simState);
+            });
+        }
+
+        function hasAnyLegalMoves(color, state) {
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const p = state[r][c];
+                    if (p && (color === 'w' ? isWhite(p) : isBlack(p))) {
+                        if (getLegalMoves(r, c, state).length > 0) return true;
+                    }
+                }
+            }
+            return false;
+        }
+        function renderBoard() {
+            const boardEl = document.getElementById('board');
+            boardEl.innerHTML = '';
+            const files = ['a','b','c','d','e','f','g','h'];
+            const inCheck = isKingInCheck(turn, boardState);
+            const kingChar = turn === 'w' ? 'K' : 'k';
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const row = flipped ? 7 - r : r;
+                    const col = flipped ? 7 - c : c;
+                    const sq = document.createElement('div');
+                    sq.className = 'square ' + ((row + col) % 2 === 0 ? 'light' : 'dark');
+
+                    const piece = boardState[row][col];
+
+                    if (inCheck && piece === kingChar) sq.classList.add('king-in-check');
+                    if (selected && selected.r === row && selected.c === col) sq.classList.add('selected');
+                    if (lastMove && ((lastMove.from.r === row && lastMove.from.c === col) || (lastMove.to.r === row && lastMove.to.c === col))) {
+                        sq.classList.add('last-move');
+                    }
+
+                    const hint = validMoves.find(m => m.r === row && m.c === col);
+                    if (hint) sq.classList.add(hint.capture ? 'hint-capture' : 'hint-dot');
+
+                    if (c === 0) {
+                        const rank = document.createElement('span');
+                        rank.className = 'coord-rank';
+                        rank.innerText = 8 - row;
+                        sq.appendChild(rank);
+                    }
+                    if (r === 7) {
+                        const file = document.createElement('span');
+                        file.className = 'coord-file';
+                        file.innerText = files[col];
+                        sq.appendChild(file);
+                    }
+
+                    if (piece && PIECE_SVGS[piece]) {
+                        sq.insertAdjacentHTML('beforeend', PIECE_SVGS[piece]);
+                    }
+
+                    sq.onclick = () => onSquareClick(row, col);
+                    boardEl.appendChild(sq);
+                }
+            }
+        }
+
+        function executeMove(fromR, fromC, toR, toC) {
+            const movingPiece = boardState[fromR][fromC];
+            const captured = boardState[toR][toC];
+
+            let finalPiece = movingPiece;
+            if (movingPiece === 'P' && toR === 0) finalPiece = 'Q';
+            if (movingPiece === 'p' && toR === 7) finalPiece = 'q';
+
+            boardState[toR][toC] = finalPiece;
+            boardState[fromR][fromC] = '';
+            lastMove = { from: { r: fromR, c: fromC }, to: { r: toR, c: toC } };
+
+            const files = ['a','b','c','d','e','f','g','h'];
+            movesHistory.push(`${files[fromC]}${8-fromR}-${files[toC]}${8-toR}`);
+            const movesBox = document.getElementById('moves-list');
+            movesBox.innerText = movesHistory.join('  ');
+            movesBox.scrollLeft = movesBox.scrollWidth;
+
+            turn = turn === 'w' ? 'b' : 'w';
+            selected = null;
+            validMoves = [];
+
+            const banner = document.getElementById('status-banner');
+            const roleBadge = document.getElementById('role-badge');
+            const statusText = document.getElementById('connection-status');
+            const checkNow = isKingInCheck(turn, boardState);
+            const anyMoves = hasAnyLegalMoves(turn, boardState);
+
+            let statusMsg = '🟢 مباراة نشطة';
+
+            if (checkNow && !anyMoves) {
+                gameOver = true;
+                playSound('check');
+                banner.classList.add('check-alert');
+                statusMsg = `🏆 كش ملك (Checkmate)! فاز ${turn === 'w' ? 'الأسود' : 'الأبيض'}`;
+            } else if (!checkNow && !anyMoves) {
+                gameOver = true;
+                statusMsg = '🤝 تعادل (Stalemate)! لا توجد حركات متاحة.';
+            } else if (checkNow) {
+                playSound('check');
+                banner.classList.add('check-alert');
+                statusMsg = `⚠️ تحذير! الملك ${turn === 'w' ? 'الأبيض' : 'الأسود'} في خطر (Check)!`;
+            } else {
+                playSound(captured ? 'capture' : 'move');
+                banner.classList.remove('check-alert');
+                statusMsg = turn === myRole ? '🟢 دورك الآن!' : '⏳ في انتظار نقلة الخصم...';
+            }
+
+            statusText.innerText = statusMsg;
+            roleBadge.innerText = turn === 'w' ? 'دور الأبيض' : 'دور الأسود';
+            renderBoard();
+
+            socket.emit('syncMove', {
+                roomId,
+                boardState,
+                lastMove,
+                turn,
+                movesHistory,
+                statusText: statusMsg,
+                isCheck: checkNow,
+                isGameOver: gameOver
+            });
+        }
+
+        function onSquareClick(r, c) {
+            if (gameOver || (myRole !== 'spectator' && turn !== myRole)) return;
+            const piece = boardState[r][c];
+
+            const move = validMoves.find(m => m.r === r && m.c === c);
+            if (selected && move) {
+                executeMove(selected.r, selected.c, r, c);
+                return;
+            }
+
+            const isOwnPiece = myRole === 'w' ? isWhite(piece) : (myRole === 'b' ? isBlack(piece) : (turn === 'w' ? isWhite(piece) : isBlack(piece)));
+            if (isOwnPiece) {
+                selected = { r, c };
+                validMoves = getLegalMoves(r, c, boardState);
+                renderBoard();
+            } else {
+                selected = null;
+                validMoves = [];
+                renderBoard();
+            }
+        }
+
+        socket.on('connect', () => {
+            socket.emit('joinRoom', { roomId, userName: 'لاعب ديسكورد' });
+        });
+
+        socket.on('assignedRole', (data) => {
+            myRole = data.role;
+            flipped = (myRole === 'b');
+            if (data.fenState) boardState = data.fenState;
+            turn = data.turn;
+            timers = data.timers;
+            movesHistory = data.movesHistory;
+
+            const bottomName = document.getElementById('bottom-name');
+            const roleText = myRole === 'w' ? 'الأبيض' : (myRole === 'b' ? 'الأسود' : 'مشاهد');
+            bottomName.innerHTML = `أنت (${roleText}) <span class="badge">YOU</span>`;
+            document.getElementById('connection-status').innerText = turn === myRole ? '🟢 دورك الآن!' : '⏳ في انتظار الخصم...';
+            document.getElementById('role-badge').innerText = turn === 'w' ? 'دور الأبيض' : 'دور الأسود';
+            renderBoard();
+        });
+
+        socket.on('playersUpdate', ({ white, black }) => {
+            const topName = document.getElementById('top-name');
+            if (myRole === 'w') {
+                topName.innerText = black ? 'صديقك (الأسود) 🟢' : 'في انتظار دخول صديقك...';
+            } else if (myRole === 'b') {
+                topName.innerText = white ? 'صديقك (الأبيض) 🟢' : 'في انتظار دخول صديقك...';
+            }
+        });
+
+        socket.on('opponentMove', (data) => {
+            boardState = data.boardState;
+            lastMove = data.lastMove;
+            turn = data.turn;
+            movesHistory = data.movesHistory;
+            gameOver = data.isGameOver;
+
+            const movesBox = document.getElementById('moves-list');
+            movesBox.innerText = movesHistory.join('  ');
+            movesBox.scrollLeft = movesBox.scrollWidth;
+
+            const banner = document.getElementById('status-banner');
+            const statusText = document.getElementById('connection-status');
+            if (data.isCheck) {
+                playSound('check');
+                banner.classList.add('check-alert');
+                statusText.innerText = data.statusText;
+            } else {
+                playSound('move');
+                banner.classList.remove('check-alert');
+                statusText.innerText = gameOver ? data.statusText : (turn === myRole ? '🟢 دورك الآن!' : '⏳ في انتظار الخصم...');
+            }
+            document.getElementById('role-badge').innerText = turn === 'w' ? 'دور الأبيض' : 'دور الأسود';
+            renderBoard();
+        });
+
+        socket.on('timerSync', (serverTimers) => {
+            timers = serverTimers;
+            const fmt = s => `${Math.floor(s/60)}:${(s%60).toString().padStart(2,'0')}`;
+            document.getElementById('bottom-timer').innerText = fmt(myRole === 'b' ? timers.b : timers.w);
+            document.getElementById('top-timer').innerText = fmt(myRole === 'b' ? timers.w : timers.b);
+            document.getElementById('bottom-timer').classList.toggle('active', turn === (myRole === 'b' ? 'b' : 'w'));
+            document.getElementById('top-timer').classList.toggle('active', turn !== (myRole === 'b' ? 'b' : 'w'));
+        });
+
+        socket.on('gameReset', () => {
+            boardState = JSON.parse(JSON.stringify(initialSetup));
+            selected = null; validMoves = []; lastMove = null;
+            turn = 'w'; gameOver = false; timers = { w: 600, b: 600 }; movesHistory = [];
+            document.getElementById('status-banner').classList.remove('check-alert');
+            document.getElementById('connection-status').innerText = turn === myRole ? '🟢 جولة جديدة - دورك!' : '⏳ جولة جديدة - دور الخصم';
+            document.getElementById('role-badge').innerText = 'دور الأبيض';
+            document.getElementById('moves-list').innerText = 'بدأت جولة جديدة...';
+            renderBoard();
+        });
+
+              socket.on('playerResigned', ({ loserColor }) => {
+            gameOver = true;
+            const banner = document.getElementById('status-banner');
+            banner.classList.add('check-alert');
+            document.getElementById('connection-status').innerText = `🏳️ استسلم ${loserColor === 'w' ? 'الأبيض' : 'الأسود'}!`;
+        });
+
+        function flipView() { flipped = !flipped; renderBoard(); }
+        function sendReset() { socket.emit('resetRequest', { roomId }); }
+        function sendResign() { if (!gameOver && myRole !== 'spectator') socket.emit('resignGame', { roomId, loserColor: myRole }); }
+
+        renderBoard();
+    </script>
+</body>
+</html>
